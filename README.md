@@ -1,6 +1,6 @@
-# clipclean
+# CleanLink
 
-Copy a link, get a clean link. clipclean sits in the Windows system tray and strips tracking junk from any URL you copy.
+Copy a link, get a clean link. CleanLink sits in the Windows system tray and strips tracking junk from any URL you copy.
 
 ```
 before: https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42&si=hT8kQ2xYz
@@ -11,7 +11,7 @@ No window, no internet access, no installer. One small exe that uses about 2 MB 
 
 ## Download
 
-Grab `clipclean.exe` from [Releases](https://github.com/heyEnvy/clipclean/releases) and run it. A blue chain icon appears in the tray (it may be under the `^` arrow).
+Grab `CleanLink.exe` from [Releases](https://github.com/heyEnvy/CleanLink/releases) and run it. A blue chain icon appears in the tray (it may be under the `^` arrow).
 
 Right-click the icon:
 
@@ -33,7 +33,7 @@ Right-click the icon:
 
 ## Your lists
 
-Both lists live in `%APPDATA%\clipclean\` and open in Notepad from the tray menu. Changes apply on your next copy, no restart needed.
+Both lists live in `%APPDATA%\CleanLink\` and open in Notepad from the tray menu. Changes apply on your next copy, no restart needed.
 
 ```
 # one rule per line
@@ -46,12 +46,12 @@ The exclusive (keep) list always wins over the built-in rules and the inclusive 
 ## Run or build from source
 
 ```
-git clone https://github.com/heyEnvy/clipclean.git
-cd clipclean
+git clone https://github.com/heyEnvy/CleanLink.git
+cd CleanLink
 python -m venv .venv
 .venv\Scripts\pip install pyinstaller
-.venv\Scripts\pythonw clipclean.py     # run
-.venv\Scripts\python build.py          # build dist\clipclean.exe
+.venv\Scripts\pythonw cleanlink.py     # run
+.venv\Scripts\python build.py          # build dist\CleanLink.exe
 python -m unittest                     # tests (no dependencies needed)
 ```
 

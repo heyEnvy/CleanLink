@@ -1,6 +1,6 @@
 import unittest
 
-from clipclean import Rules, clean_text, clean_url
+from cleanlink import Rules, clean_text, clean_url
 
 
 class CleanUrl(unittest.TestCase):

@@ -1,7 +1,7 @@
-"""clipclean: strips tracking junk from links you copy. Lives in the Windows system tray.
+"""CleanLink: strips tracking junk from links you copy. Lives in the Windows system tray.
 
 Right-click the tray icon to pause/start, edit your lists, or quit.
-Run from source with:  pythonw clipclean.py
+Run from source with:  pythonw cleanlink.py
 """
 
 import ctypes
@@ -126,11 +126,11 @@ def clean_text(text, remove=None, keep=None):
 
 # ---------------- user lists ----------------
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "clipclean")
+APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "CleanLink")
 
 LIST_HEADERS = {
     "inclusive.txt": (
-        "# clipclean INCLUSIVE list: extra link parameters to REMOVE.\n"
+        "# CleanLink INCLUSIVE list: extra link parameters to REMOVE.\n"
         "# Saved changes apply on your next copy.\n"
         "#\n"
         "# One per line:\n"
@@ -142,7 +142,7 @@ LIST_HEADERS = {
         "#   example.com source\n"
     ),
     "exclusive.txt": (
-        "# clipclean EXCLUSIVE list: link parameters to NEVER remove.\n"
+        "# CleanLink EXCLUSIVE list: link parameters to NEVER remove.\n"
         "# This wins over the built-in list and the inclusive list.\n"
         "# Saved changes apply on your next copy.\n"
         "#\n"
@@ -158,7 +158,7 @@ LIST_HEADERS = {
 
 
 class UserList:
-    """A rules file in %APPDATA%\\clipclean, reloaded whenever it changes on disk."""
+    """A rules file in %APPDATA%\\CleanLink, reloaded whenever it changes on disk."""
 
     def __init__(self, name):
         self.path = os.path.join(APP_DIR, name)
@@ -382,7 +382,7 @@ def startup_enabled():
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            return winreg.QueryValueEx(key, "clipclean")[0] == _startup_command()
+            return winreg.QueryValueEx(key, "CleanLink")[0] == _startup_command()
     except OSError:
         return False
 
@@ -391,10 +391,10 @@ def set_startup(enabled):
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
         if enabled:
-            winreg.SetValueEx(key, "clipclean", 0, winreg.REG_SZ, _startup_command())
+            winreg.SetValueEx(key, "CleanLink", 0, winreg.REG_SZ, _startup_command())
         else:
             try:
-                winreg.DeleteValue(key, "clipclean")
+                winreg.DeleteValue(key, "CleanLink")
             except FileNotFoundError:
                 pass
 
@@ -424,19 +424,19 @@ class TrayApp:
 
         hinst = kernel32.GetModuleHandleW(None)
         self._wndproc = WNDPROC(self._on_message)  # keep a reference so it is not garbage collected
-        wc = WNDCLASSW(lpfnWndProc=self._wndproc, hInstance=hinst, lpszClassName="clipclean")
+        wc = WNDCLASSW(lpfnWndProc=self._wndproc, hInstance=hinst, lpszClassName="CleanLink")
         user32.RegisterClassW(ctypes.byref(wc))
         self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
         self.nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), uID=1,
                                    uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_TRAY)
-        self.hwnd = user32.CreateWindowExW(0, "clipclean", "clipclean", 0, 0, 0, 0, 0, None, None, hinst, None)
+        self.hwnd = user32.CreateWindowExW(0, "CleanLink", "CleanLink", 0, 0, 0, 0, 0, None, None, hinst, None)
         self.nid.hWnd = self.hwnd
         self._update_icon(NIM_ADD)
         user32.AddClipboardFormatListener(self.hwnd)
 
     def _update_icon(self, action=NIM_MODIFY):
         self.nid.hIcon = self.icons[not self.paused]
-        self.nid.szTip = "clipclean (paused)" if self.paused else "clipclean"
+        self.nid.szTip = "CleanLink (paused)" if self.paused else "CleanLink"
         shell32.Shell_NotifyIconW(action, ctypes.byref(self.nid))
 
     def _on_clipboard(self):
@@ -511,12 +511,34 @@ class TrayApp:
             user32.DestroyIcon(icon)
 
 
+OLD_NAME = "clipclean"  # the app's name before 1.2.0
+
+
+def migrate_old_name():
+    """Moves the lists and the startup entry over from when the app was called clipclean."""
+    old_dir = os.path.join(os.path.dirname(APP_DIR), OLD_NAME)
+    if os.path.isdir(old_dir) and not os.path.isdir(APP_DIR):
+        try:
+            os.rename(old_dir, APP_DIR)
+        except OSError:
+            pass  # old version still running; it gets fresh lists instead
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            winreg.QueryValueEx(key, OLD_NAME)
+            winreg.DeleteValue(key, OLD_NAME)
+    except OSError:
+        return
+    set_startup(True)
+
+
 def main():
     global user32, kernel32, shell32
     user32, kernel32, shell32 = _load_winapi()
-    kernel32.CreateMutexW(None, False, "Local\\clipclean")
+    kernel32.CreateMutexW(None, False, "Local\\CleanLink")
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         return  # already running
+    migrate_old_name()
     TrayApp().run()
 
 
