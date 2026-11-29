@@ -4,11 +4,14 @@ Right-click the tray icon to pause/start, edit your lists, or quit.
 Run from source with:  pythonw clipclean.py
 """
 
+import ctypes
+import math
 import os
 import re
+import struct
 import sys
-import threading
 import time
+from ctypes import wintypes as w
 
 # ---------------- cleaning rules ----------------
 
@@ -178,105 +181,194 @@ class UserList:
         return self.rules
 
 
-# ---------------- Windows clipboard (ctypes) ----------------
+# ---------------- icon (drawn in code, no image libraries) ----------------
+
+def _rounded_rect_sdf(x, y, x0, y0, x1, y1, r):
+    """Signed distance from (x, y) to a rounded rectangle: negative inside."""
+    qx = abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + r
+    qy = abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r
+    return math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
+
+
+def icon_image(size, active=True):
+    """One icon image in Windows .ico/resource format: two chain loops on a rounded square."""
+    s = size / 64  # drawn on a 64x64 grid
+    bg = (37, 99, 235) if active else (115, 115, 115)
+    rings = ((9, 22, 37, 42), (27, 22, 55, 42))
+    stroke = 6
+
+    def cover(d):  # distance in grid units -> antialiased pixel coverage
+        return min(max(0.5 - d * s, 0.0), 1.0)
+
+    rows = []
+    for py in range(size - 1, -1, -1):  # .ico pixel rows are stored bottom-up
+        row = bytearray()
+        for px in range(size):
+            x, y = (px + 0.5) / s, (py + 0.5) / s
+            alpha = cover(_rounded_rect_sdf(x, y, 0, 0, 64, 64, 14))
+            white = max(cover(abs(_rounded_rect_sdf(x, y, *r, 10) + stroke / 2) - stroke / 2) for r in rings)
+            r, g, b = (round(c + (255 - c) * white) for c in bg)
+            row += bytes((b, g, r, round(alpha * 255)))
+        rows.append(bytes(row))
+    pixels = b"".join(rows)
+    mask = bytes(((size + 31) // 32 * 4) * size)  # all-zero AND mask: alpha channel decides
+    header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, len(pixels) + len(mask), 0, 0, 0, 0)
+    return header + pixels + mask
+
+
+def write_ico(path, sizes=(16, 20, 24, 32, 48, 64, 256)):
+    images = [icon_image(n) for n in sizes]
+    offset = 6 + 16 * len(images)
+    out = struct.pack("<HHH", 0, 1, len(images))
+    for n, img in zip(sizes, images):
+        out += struct.pack("<BBBBHHII", n % 256, n % 256, 0, 0, 1, 32, len(img), offset)
+        offset += len(img)
+    with open(path, "wb") as f:
+        f.write(out + b"".join(images))
+
+
+# ---------------- Windows API (ctypes) ----------------
+
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [("style", w.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int), ("hInstance", w.HINSTANCE), ("hIcon", w.HICON),
+                ("hCursor", w.HANDLE), ("hbrBackground", w.HBRUSH), ("lpszMenuName", w.LPCWSTR),
+                ("lpszClassName", w.LPCWSTR)]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [("cbSize", w.DWORD), ("hWnd", w.HWND), ("uID", w.UINT), ("uFlags", w.UINT),
+                ("uCallbackMessage", w.UINT), ("hIcon", w.HICON), ("szTip", w.WCHAR * 128),
+                ("dwState", w.DWORD), ("dwStateMask", w.DWORD), ("szInfo", w.WCHAR * 256),
+                ("uVersion", w.UINT), ("szInfoTitle", w.WCHAR * 64), ("dwInfoFlags", w.DWORD),
+                ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", w.HICON)]
+
+
+def _load_winapi():
+    """Bind the Windows functions we use, with exact types (required for 64-bit handles)."""
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    sh = ctypes.WinDLL("shell32", use_last_error=True)
+
+    def sig(dll, name, args, res=w.BOOL):
+        fn = getattr(dll, name)
+        fn.argtypes, fn.restype = args, res
+
+    sig(u, "OpenClipboard", [w.HWND])
+    sig(u, "CloseClipboard", [])
+    sig(u, "EmptyClipboard", [])
+    sig(u, "GetClipboardData", [w.UINT], w.HANDLE)
+    sig(u, "SetClipboardData", [w.UINT, w.HANDLE], w.HANDLE)
+    sig(u, "IsClipboardFormatAvailable", [w.UINT])
+    sig(u, "AddClipboardFormatListener", [w.HWND])
+    sig(u, "RegisterClassW", [ctypes.POINTER(WNDCLASSW)], w.ATOM)
+    sig(u, "CreateWindowExW", [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
+                               ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID], w.HWND)
+    sig(u, "DefWindowProcW", [w.HWND, w.UINT, w.WPARAM, w.LPARAM], LRESULT)
+    sig(u, "DestroyWindow", [w.HWND])
+    sig(u, "PostQuitMessage", [ctypes.c_int], None)
+    sig(u, "GetMessageW", [ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT])
+    sig(u, "TranslateMessage", [ctypes.POINTER(w.MSG)])
+    sig(u, "DispatchMessageW", [ctypes.POINTER(w.MSG)], LRESULT)
+    sig(u, "PostMessageW", [w.HWND, w.UINT, w.WPARAM, w.LPARAM])
+    sig(u, "RegisterWindowMessageW", [w.LPCWSTR], w.UINT)
+    sig(u, "CreatePopupMenu", [], w.HMENU)
+    sig(u, "AppendMenuW", [w.HMENU, w.UINT, ctypes.c_size_t, w.LPCWSTR])
+    sig(u, "SetMenuDefaultItem", [w.HMENU, w.UINT, w.UINT])
+    sig(u, "TrackPopupMenu", [w.HMENU, w.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.LPVOID],
+        ctypes.c_int)
+    sig(u, "DestroyMenu", [w.HMENU])
+    sig(u, "GetCursorPos", [ctypes.POINTER(w.POINT)])
+    sig(u, "SetForegroundWindow", [w.HWND])
+    sig(u, "SetProcessDPIAware", [])
+    sig(u, "GetSystemMetrics", [ctypes.c_int], ctypes.c_int)
+    sig(u, "CreateIconFromResourceEx", [ctypes.c_char_p, w.DWORD, w.BOOL, w.DWORD, ctypes.c_int,
+                                        ctypes.c_int, w.UINT], w.HICON)
+    sig(u, "DestroyIcon", [w.HICON])
+    sig(k, "GlobalAlloc", [w.UINT, ctypes.c_size_t], w.HGLOBAL)
+    sig(k, "GlobalLock", [w.HGLOBAL], ctypes.c_void_p)
+    sig(k, "GlobalUnlock", [w.HGLOBAL])
+    sig(k, "GlobalFree", [w.HGLOBAL], w.HGLOBAL)
+    sig(k, "CreateMutexW", [ctypes.c_void_p, w.BOOL, w.LPCWSTR], w.HANDLE)
+    sig(k, "GetModuleHandleW", [w.LPCWSTR], w.HMODULE)
+    sig(k, "GetCurrentProcess", [], w.HANDLE)
+    sig(k, "SetProcessWorkingSetSize", [w.HANDLE, ctypes.c_size_t, ctypes.c_size_t])
+    sig(sh, "Shell_NotifyIconW", [w.DWORD, ctypes.POINTER(NOTIFYICONDATAW)])
+    return u, k, sh
+
+
+user32 = kernel32 = shell32 = None  # bound in main(), so tests can import this file anywhere
 
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
 ERROR_ALREADY_EXISTS = 183
+WM_DESTROY, WM_NULL = 0x0002, 0x0000
+WM_CLIPBOARDUPDATE = 0x031D
+WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
+WM_TRAY = 0x8000 + 1  # WM_APP + 1
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
+MF_STRING, MF_SEPARATOR, MF_CHECKED = 0x0, 0x800, 0x8
+TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
+SM_CXSMICON = 49
 
 
-def _win():
-    import ctypes
-    from ctypes import wintypes as w
+# ---------------- clipboard ----------------
 
-    u32 = ctypes.WinDLL("user32", use_last_error=True)
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    u32.OpenClipboard.argtypes = [w.HWND]
-    u32.OpenClipboard.restype = w.BOOL
-    u32.GetClipboardData.argtypes = [w.UINT]
-    u32.GetClipboardData.restype = w.HANDLE
-    u32.SetClipboardData.argtypes = [w.UINT, w.HANDLE]
-    u32.SetClipboardData.restype = w.HANDLE
-    u32.IsClipboardFormatAvailable.argtypes = [w.UINT]
-    u32.GetClipboardSequenceNumber.restype = w.DWORD
-    k32.GlobalAlloc.argtypes = [w.UINT, ctypes.c_size_t]
-    k32.GlobalAlloc.restype = w.HGLOBAL
-    k32.GlobalLock.argtypes = [w.HGLOBAL]
-    k32.GlobalLock.restype = ctypes.c_void_p
-    k32.GlobalUnlock.argtypes = [w.HGLOBAL]
-    k32.GlobalFree.argtypes = [w.HGLOBAL]
-    k32.CreateMutexW.argtypes = [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
-    k32.CreateMutexW.restype = w.HANDLE
-    return ctypes, u32, k32
-
-
-def _open(u32):
+def _open_clipboard(hwnd):
     for _ in range(10):  # another app may be holding the clipboard for a moment
-        if u32.OpenClipboard(None):
+        if user32.OpenClipboard(hwnd):
             return True
         time.sleep(0.05)
     return False
 
 
-def read_clipboard(ctypes, u32, k32):
-    if not u32.IsClipboardFormatAvailable(CF_UNICODETEXT) or not _open(u32):
+def read_clipboard(hwnd):
+    if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT) or not _open_clipboard(hwnd):
         return None
     try:
-        h = u32.GetClipboardData(CF_UNICODETEXT)
-        if not h:
-            return None
-        p = k32.GlobalLock(h)
+        h = user32.GetClipboardData(CF_UNICODETEXT)
+        p = kernel32.GlobalLock(h) if h else None
         if not p:
             return None
         try:
             return ctypes.wstring_at(p)
         finally:
-            k32.GlobalUnlock(h)
+            kernel32.GlobalUnlock(h)
     finally:
-        u32.CloseClipboard()
+        user32.CloseClipboard()
 
 
-def write_clipboard(ctypes, u32, k32, text):
+def write_clipboard(hwnd, text):
     data = (text + "\0").encode("utf-16-le")
-    if not _open(u32):
+    if not _open_clipboard(hwnd):
         return False
     try:
-        h = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h:
-            return False
-        p = k32.GlobalLock(h)
+        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        p = kernel32.GlobalLock(h) if h else None
         if not p:
-            k32.GlobalFree(h)
+            if h:
+                kernel32.GlobalFree(h)
             return False
         ctypes.memmove(p, data, len(data))
-        k32.GlobalUnlock(h)
-        u32.EmptyClipboard()
-        if not u32.SetClipboardData(CF_UNICODETEXT, h):
-            k32.GlobalFree(h)  # Windows only takes ownership on success
+        kernel32.GlobalUnlock(h)
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(CF_UNICODETEXT, h):
+            kernel32.GlobalFree(h)  # Windows only takes ownership on success
             return False
         return True
     finally:
-        u32.CloseClipboard()
+        user32.CloseClipboard()
 
 
-# ---------------- tray app ----------------
+# ---------------- start with Windows ----------------
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-
-
-def make_icon(active=True, size=64):
-    """Two linked chain loops on a rounded square; grey when paused."""
-    from PIL import Image, ImageDraw
-
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    s = size / 64
-    d.rounded_rectangle([0, 0, size - 1, size - 1], radius=14 * s,
-                        fill=(37, 99, 235) if active else (115, 115, 115))
-    w = max(1, round(6 * s))
-    d.rounded_rectangle([9 * s, 22 * s, 37 * s, 42 * s], radius=10 * s, outline="white", width=w)
-    d.rounded_rectangle([27 * s, 22 * s, 55 * s, 42 * s], radius=10 * s, outline="white", width=w)
-    return img
 
 
 def _startup_command():
@@ -307,59 +399,126 @@ def set_startup(enabled):
                 pass
 
 
-def watch_clipboard(state, inclusive, exclusive):
-    ctypes, u32, k32 = _win()
-    last = u32.GetClipboardSequenceNumber()  # don't touch whatever was copied before launch
-    while True:
-        seq = u32.GetClipboardSequenceNumber()
-        if seq != last:
-            last = seq
-            if not state["paused"]:
-                try:
-                    text = read_clipboard(ctypes, u32, k32)
-                    if text:
-                        cleaned = clean_text(text, inclusive.current(), exclusive.current())
-                        if cleaned != text and write_clipboard(ctypes, u32, k32, cleaned):
-                            last = u32.GetClipboardSequenceNumber()
-                except OSError:
-                    pass  # clipboard hiccup; try again on the next copy
-        time.sleep(0.25)
+# ---------------- tray app ----------------
+
+ID_TOGGLE, ID_INCLUSIVE, ID_EXCLUSIVE, ID_STARTUP, ID_QUIT = range(1, 6)
 
 
-def run_tray():
-    import pystray
+def _trim_memory():
+    """Hand unused memory back to Windows; the app is idle until the next copy or click."""
+    kernel32.SetProcessWorkingSetSize(kernel32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
 
-    ctypes, _, k32 = _win()
-    k32.CreateMutexW(None, False, "Local\\clipclean")
+
+class TrayApp:
+    def __init__(self):
+        self.paused = False
+        self.inclusive = UserList("inclusive.txt")
+        self.exclusive = UserList("exclusive.txt")
+
+        user32.SetProcessDPIAware()  # crisp icon on scaled displays
+        size = user32.GetSystemMetrics(SM_CXSMICON)
+        self.icons = {}
+        for active in (True, False):
+            img = icon_image(size, active)
+            self.icons[active] = user32.CreateIconFromResourceEx(img, len(img), True, 0x00030000, size, size, 0)
+
+        hinst = kernel32.GetModuleHandleW(None)
+        self._wndproc = WNDPROC(self._on_message)  # keep a reference so it is not garbage collected
+        wc = WNDCLASSW(lpfnWndProc=self._wndproc, hInstance=hinst, lpszClassName="clipclean")
+        user32.RegisterClassW(ctypes.byref(wc))
+        self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
+        self.nid = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), uID=1,
+                                   uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_TRAY)
+        self.hwnd = user32.CreateWindowExW(0, "clipclean", "clipclean", 0, 0, 0, 0, 0, None, None, hinst, None)
+        self.nid.hWnd = self.hwnd
+        self._update_icon(NIM_ADD)
+        user32.AddClipboardFormatListener(self.hwnd)
+
+    def _update_icon(self, action=NIM_MODIFY):
+        self.nid.hIcon = self.icons[not self.paused]
+        self.nid.szTip = "clipclean (paused)" if self.paused else "clipclean"
+        shell32.Shell_NotifyIconW(action, ctypes.byref(self.nid))
+
+    def _on_clipboard(self):
+        if self.paused:
+            return
+        text = read_clipboard(self.hwnd)
+        if text:
+            cleaned = clean_text(text, self.inclusive.current(), self.exclusive.current())
+            if cleaned != text:
+                write_clipboard(self.hwnd, cleaned)  # triggers one more update, which finds nothing to clean
+
+    def _show_menu(self):
+        menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(menu, MF_STRING, ID_TOGGLE, "Start" if self.paused else "Pause")
+        user32.SetMenuDefaultItem(menu, ID_TOGGLE, False)
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING, ID_INCLUSIVE, "Open inclusive list (remove)")
+        user32.AppendMenuW(menu, MF_STRING, ID_EXCLUSIVE, "Open exclusive list (keep)")
+        user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, MF_STRING | (MF_CHECKED if startup_enabled() else 0), ID_STARTUP,
+                           "Start with Windows")
+        user32.AppendMenuW(menu, MF_STRING, ID_QUIT, "Quit")
+
+        pt = w.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(self.hwnd)  # lets the menu close when you click elsewhere
+        choice = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                       pt.x, pt.y, 0, self.hwnd, None)
+        user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
+        user32.DestroyMenu(menu)
+
+        if choice == ID_TOGGLE:
+            self.paused = not self.paused
+            self._update_icon()
+        elif choice == ID_INCLUSIVE:
+            os.startfile(self.inclusive.path)
+        elif choice == ID_EXCLUSIVE:
+            os.startfile(self.exclusive.path)
+        elif choice == ID_STARTUP:
+            set_startup(not startup_enabled())
+        elif choice == ID_QUIT:
+            user32.DestroyWindow(self.hwnd)
+
+    def _on_message(self, hwnd, msg, wparam, lparam):
+        try:
+            if msg == WM_CLIPBOARDUPDATE:
+                self._on_clipboard()
+                _trim_memory()
+                return 0
+            if msg == WM_TRAY and (lparam & 0xFFFF) in (WM_LBUTTONUP, WM_RBUTTONUP):
+                self._show_menu()
+                _trim_memory()
+                return 0
+            if msg == self.taskbar_created:  # Explorer restarted: put the icon back
+                self._update_icon(NIM_ADD)
+                return 0
+            if msg == WM_DESTROY:
+                shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self.nid))
+                user32.PostQuitMessage(0)
+                return 0
+        except Exception:
+            pass  # never let one bad event take the app down
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def run(self):
+        _trim_memory()
+        msg = w.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        for icon in self.icons.values():
+            user32.DestroyIcon(icon)
+
+
+def main():
+    global user32, kernel32, shell32
+    user32, kernel32, shell32 = _load_winapi()
+    kernel32.CreateMutexW(None, False, "Local\\clipclean")
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         return  # already running
-
-    inclusive = UserList("inclusive.txt")
-    exclusive = UserList("exclusive.txt")
-    state = {"paused": False}
-    icons = {True: make_icon(True), False: make_icon(False)}
-
-    def toggle(icon, _item):
-        state["paused"] = not state["paused"]
-        icon.icon = icons[not state["paused"]]
-        icon.title = "clipclean (paused)" if state["paused"] else "clipclean"
-
-    def toggle_startup(_icon, _item):
-        set_startup(not startup_enabled())
-
-    menu = pystray.Menu(
-        pystray.MenuItem(lambda _: "Start" if state["paused"] else "Pause", toggle, default=True),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Open inclusive list (remove)", lambda: os.startfile(inclusive.path)),
-        pystray.MenuItem("Open exclusive list (keep)", lambda: os.startfile(exclusive.path)),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Start with Windows", toggle_startup, checked=lambda _: startup_enabled()),
-        pystray.MenuItem("Quit", lambda icon: icon.stop()),
-    )
-
-    threading.Thread(target=watch_clipboard, args=(state, inclusive, exclusive), daemon=True).start()
-    pystray.Icon("clipclean", icons[True], "clipclean", menu).run()
+    TrayApp().run()
 
 
 if __name__ == "__main__":
-    run_tray()
+    main()

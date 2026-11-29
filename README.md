@@ -7,7 +7,7 @@ before: https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42&si=hT8kQ2xYz
 after:  https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42
 ```
 
-No window, no internet access, no installer. One small exe.
+No window, no internet access, no installer. One small exe that uses about 2 MB of memory and no CPU while idle.
 
 ## Download
 
