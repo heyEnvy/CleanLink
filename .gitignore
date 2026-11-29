@@ -5,3 +5,4 @@ build/
 dist/
 *.spec
 icon.ico
+build.log
