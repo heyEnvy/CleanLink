@@ -1,6 +1,6 @@
 import unittest
 
-from clipclean import clean_text, clean_url
+from clipclean import Rules, clean_text, clean_url
 
 
 class CleanUrl(unittest.TestCase):
@@ -53,6 +53,31 @@ class CleanText(unittest.TestCase):
     def test_already_clean_returns_original_text(self):
         text = " https://example.com/ "
         self.assertIs(clean_text(text), text)
+
+
+class UserLists(unittest.TestCase):
+    def test_parse(self):
+        r = Rules.parse("# comment\nfoo\n\nexample.com bar  # trailing comment\n")
+        self.assertEqual(r.everywhere, {"foo"})
+        self.assertEqual(r.sites, {"example.com": {"bar"}})
+
+    def test_inclusive_removes_extra(self):
+        remove = Rules.parse("foo\nexample.com bar")
+        self.assertEqual(clean_url("https://a.com/?foo=1&bar=2", remove=remove), "https://a.com/?bar=2")
+        self.assertEqual(clean_url("https://www.example.com/?foo=1&bar=2&x=3", remove=remove),
+                         "https://www.example.com/?x=3")
+
+    def test_exclusive_beats_builtin_and_inclusive(self):
+        keep = Rules.parse("youtube.com si\nfoo")
+        remove = Rules.parse("foo")
+        self.assertEqual(
+            clean_url("https://www.youtube.com/watch?v=1&si=abc&feature=share&foo=2", remove=remove, keep=keep),
+            "https://www.youtube.com/watch?v=1&si=abc&foo=2")
+
+    def test_exclusive_keeps_amazon_ref_path(self):
+        keep = Rules.parse("amazon.com ref")
+        self.assertEqual(clean_url("https://www.amazon.com/dp/B0ABC/ref=sr_1_1", keep=keep),
+                         "https://www.amazon.com/dp/B0ABC/ref=sr_1_1")
 
 
 if __name__ == "__main__":

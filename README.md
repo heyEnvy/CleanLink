@@ -1,13 +1,27 @@
 # clipclean
 
-Copy a link, get a clean link. clipclean runs silently in the background on Windows and strips tracking junk from any URL you copy.
+Copy a link, get a clean link. clipclean sits in the Windows system tray and strips tracking junk from any URL you copy.
 
 ```
 before: https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42&si=hT8kQ2xYz
 after:  https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42
 ```
 
-No window, no tray icon, no dependencies, no internet access. One Python file.
+No window, no internet access, no installer. One small exe.
+
+## Download
+
+Grab `clipclean.exe` from [Releases](https://github.com/heyEnvy/clipclean/releases) and run it. A blue chain icon appears in the tray (it may be under the `^` arrow).
+
+Right-click the icon:
+
+| Menu item | What it does |
+| --- | --- |
+| Pause / Start | Stop or resume cleaning (the icon turns grey while paused) |
+| Open inclusive list (remove) | Extra parameters you want removed |
+| Open exclusive list (keep) | Parameters that are never removed, no matter what |
+| Start with Windows | Launch automatically when you log in |
+| Quit | Exit |
 
 ## What it does (and doesn't)
 
@@ -17,33 +31,28 @@ No window, no tray icon, no dependencies, no internet access. One Python file.
 - Creator and affiliate tags (like Amazon `tag=`) are kept on purpose, so creators still get paid.
 - Short links (`bit.ly`, `amzn.to`) are left alone, since cleaning them would require contacting the site.
 
-## Install
+## Your lists
 
-Requires Windows and [Python 3](https://www.python.org/downloads/).
+Both lists live in `%APPDATA%\clipclean\` and open in Notepad from the tray menu. Changes apply on your next copy, no restart needed.
+
+```
+# one rule per line
+fbclid              # applies on every site
+example.com source  # applies only on example.com and its subdomains
+```
+
+The exclusive (keep) list always wins over the built-in rules and the inclusive list.
+
+## Run or build from source
 
 ```
 git clone https://github.com/heyEnvy/clipclean.git
 cd clipclean
-```
-
-## Usage
-
-| Command | What it does |
-| --- | --- |
-| `pythonw clipclean.py` | Start in the background (no window) |
-| `python clipclean.py --stop` | Stop it |
-| `python clipclean.py --startup` | Start automatically with Windows |
-| `python clipclean.py --no-startup` | Remove from startup |
-| `python clipclean.py "<url>"` | Clean a single link and print it |
-
-Running it twice is safe; a second copy exits immediately.
-
-## Adding a tracker
-
-Edit `GLOBAL_PARAMS` (removed everywhere) or `SITE_PARAMS` (removed only on one site) at the top of `clipclean.py`, add a test to `test_clipclean.py`, and run:
-
-```
-python -m unittest
+python -m venv .venv
+.venv\Scripts\pip install pystray pillow pyinstaller
+.venv\Scripts\pythonw clipclean.py     # run
+.venv\Scripts\python build.py          # build dist\clipclean.exe
+python -m unittest                     # tests (no dependencies needed)
 ```
 
 ## License
