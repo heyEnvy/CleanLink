@@ -49,7 +49,7 @@ The exclusive (keep) list always wins over the built-in rules and the inclusive 
 git clone https://github.com/heyEnvy/clipclean.git
 cd clipclean
 python -m venv .venv
-.venv\Scripts\pip install pystray pillow pyinstaller
+.venv\Scripts\pip install pyinstaller
 .venv\Scripts\pythonw clipclean.py     # run
 .venv\Scripts\python build.py          # build dist\clipclean.exe
 python -m unittest                     # tests (no dependencies needed)
