@@ -532,7 +532,18 @@ def migrate_old_name():
     set_startup(True)
 
 
+def dark_menus():
+    """Dark menus like Desktop+, using the uxtheme entries at ordinals 135 and 136. Light menus if they are missing."""
+    try:
+        ux = ctypes.WinDLL("uxtheme")
+        ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int)(("#135", ux))(2)  # ForceDark
+        ctypes.WINFUNCTYPE(None)(("#136", ux))()
+    except (OSError, AttributeError):
+        pass
+
+
 def main():
+    dark_menus()
     global user32, kernel32, shell32
     user32, kernel32, shell32 = _load_winapi()
     kernel32.CreateMutexW(None, False, "Local\\CleanLink")
