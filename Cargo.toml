@@ -1,0 +1,36 @@
+[package]
+name = "cleanlink"
+version = "2.0.0"
+edition = "2024"
+description = "Copy a link, get a clean link: strips tracking junk from URLs you copy. Lives in the Windows tray."
+license = "MIT"
+
+[[bin]]
+name = "CleanLink"
+path = "src/main.rs"
+
+[dependencies]
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-manifest = "1.5.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

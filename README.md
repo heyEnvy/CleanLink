@@ -43,17 +43,18 @@ example.com source  # applies only on example.com and its subdomains
 
 The exclusive (keep) list always wins over the built-in rules and the inclusive list.
 
-## Run or build from source
+## Build from source
+
+You need [Rust](https://rustup.rs).
 
 ```
 git clone https://github.com/heyEnvy/CleanLink.git
 cd CleanLink
-python -m venv .venv
-.venv\Scripts\pip install pyinstaller
-.venv\Scripts\pythonw cleanlink.py     # run
-.venv\Scripts\python build.py          # build dist\CleanLink.exe
-python -m unittest                     # tests (no dependencies needed)
+cargo build --release     # target\release\CleanLink.exe
+cargo test
 ```
+
+CleanLink was written in Python up to 1.2.0 and used about 13 MB of memory. 2.0.0 is a Rust rewrite with the same features.
 
 ## License
 

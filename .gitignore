@@ -1,8 +1,1 @@
-__pycache__/
-*.pyc
-.venv/
-build/
-dist/
-*.spec
-icon.ico
-build.log
+/target
